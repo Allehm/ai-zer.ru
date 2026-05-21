@@ -1,0 +1,40 @@
+# FastAPI и сервер
+fastapi==0.111.0
+uvicorn[standard]==0.22.0
+
+# База данных
+sqlalchemy[asyncio]==2.0.23
+asyncpg==0.29.0
+alembic==1.13.1
+
+# Redis и очереди
+redis>=4.2.0,<5
+arq==0.26.0
+
+# Аутентификация и безопасность
+python-jose[cryptography]==3.3.0
+passlib[bcrypt]==1.7.4
+bcrypt==4.0.1
+cryptography==41.0.7
+
+# HTTP-клиент
+httpx==0.25.2
+
+# Конфигурация
+pydantic-settings==2.1.0
+python-dotenv==1.0.0
+
+# Мониторинг
+sentry-sdk==1.39.1
+
+# Платежи (будут использоваться в billing)
+stripe==7.8.0
+yookassa==2.3.2
+
+# Парсинг HTML
+beautifulsoup4==4.12.2
+lxml==5.1.0
+
+# Дополнительно
+python-multipart>=0.0.7
+python-json-logger==2.0.7

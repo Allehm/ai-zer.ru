@@ -1,0 +1,142 @@
+version: '3.8'
+
+services:
+  traefik:
+    image: traefik:v3.0
+    container_name: seo_traefik
+    command:
+      # Включить панель мониторинга (закрыть в проде через firewall)
+      - "--api.dashboard=true"
+      - "--api.insecure=false"
+      # Провайдер Docker
+      - "--providers.docker=true"
+      - "--providers.docker.exposedbydefault=false"
+      # HTTP → HTTPS редирект
+      - "--entrypoints.web.address=:80"
+      - "--entrypoints.web.http.redirections.entrypoint.to=websecure"
+      - "--entrypoints.web.http.redirections.entrypoint.scheme=https"
+      - "--entrypoints.websecure.address=:443"
+      # Let's Encrypt (ACME)
+      - "--certificatesresolvers.letsencrypt.acme.tlschallenge=true"
+      - "--certificatesresolvers.letsencrypt.acme.email=admin@ai-zer.ru"
+      - "--certificatesresolvers.letsencrypt.acme.storage=/letsencrypt/acme.json"
+      # Тестовый сервер (раскомментировать для первого запуска, потом убрать)
+      # - "--certificatesresolvers.letsencrypt.acme.caserver=https://acme-staging-v02.api.letsencrypt.org/directory"
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - "/var/run/docker.sock:/var/run/docker.sock:ro"
+      - "traefik_letsencrypt:/letsencrypt"
+    networks:
+      - seo_network
+    restart: unless-stopped
+    labels:
+      # Панель Traefik (закрыть паролем в проде)
+      - "traefik.enable=true"
+      - "traefik.http.routers.traefik.rule=Host(`traefik.ai-zer.ru`)"
+      - "traefik.http.routers.traefik.service=api@internal"
+      - "traefik.http.routers.traefik.entrypoints=websecure"
+      - "traefik.http.routers.traefik.tls.certresolver=letsencrypt"
+
+  db:
+    image: postgres:15-alpine
+    container_name: seo_postgres
+    environment:
+      POSTGRES_USER: user
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_DB: seo_analyzer
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - seo_network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U user -d seo_analyzer"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: seo_redis
+    ports:
+      - "127.0.0.1:6379:6379"
+    networks:
+      - seo_network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: seo_app
+    env_file:
+      - .env
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    expose:
+      - "8000"
+    networks:
+      - seo_network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.seo-app.rule=Host(`ai-zer.ru`) || Host(`www.ai-zer.ru`)"
+      - "traefik.http.routers.seo-app.entrypoints=websecure"
+      - "traefik.http.routers.seo-app.tls.certresolver=letsencrypt"
+      - "traefik.http.services.seo-app.loadbalancer.server.port=8000"
+      # Middleware: редирект www → без www
+      - "traefik.http.routers.seo-app.middlewares=redirect-www"
+      - "traefik.http.middlewares.redirect-www.redirectregex.regex=^https://www\\.ai-zer\\.ru/(.*)"
+      - "traefik.http.middlewares.redirect-www.redirectregex.replacement=https://ai-zer.ru/$${1}"
+      - "traefik.http.middlewares.redirect-www.redirectregex.permanent=true"
+      # Security headers
+      - "traefik.http.middlewares.security-headers.headers.stsseconds=31536000"
+      - "traefik.http.middlewares.security-headers.headers.stsincludesubdomains=true"
+      - "traefik.http.middlewares.security-headers.headers.stspreload=true"
+      - "traefik.http.middlewares.security-headers.headers.contenttypenosniff=true"
+      - "traefik.http.middlewares.security-headers.headers.framedeny=true"
+
+  # Мониторинг (Uptime Kuma)
+  uptime-kuma:
+    image: louislam/uptime-kuma:1
+    container_name: seo_uptime
+    ports:
+      - "127.0.0.1:3001:3001"
+    volumes:
+      - uptime_kuma_data:/app/data
+    networks:
+      - seo_network
+    restart: unless-stopped
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.uptime.rule=Host(`status.ai-zer.ru`)"
+      - "traefik.http.routers.uptime.entrypoints=websecure"
+      - "traefik.http.routers.uptime.tls.certresolver=letsencrypt"
+      - "traefik.http.services.uptime.loadbalancer.server.port=3001"
+
+volumes:
+  postgres_data:
+  traefik_letsencrypt:
+  uptime_kuma_data:
+
+networks:
+  seo_network:
+    driver: bridge
